@@ -1,0 +1,115 @@
+Subject: [PATCH] Kobo driver: Fix Tolino ImageID regression for dbversion < 191
+Tolino: keep dots in filename
+Bump supported dbversion in kobo/tolino driver
+Bump supported dbversion in kobo/tolino driver
+Bump supported dbversion in kobo/tolino driver New tolino Shine 5 firmware 5.13.239318 uses db version 205. No significant db changes noticed.
+---
+Index: debian/src/calibre/devices/kobo/driver.py
+===================================================================
+--- debian.orig/src/calibre/devices/kobo/driver.py	2026-12-31 17:13:07.726224524 +0100
++++ debian/src/calibre/devices/kobo/driver.py	2026-12-31 17:13:07.722224515 +0100
+@@ -62,6 +62,12 @@
+     return h
+ 
+ 
++def imageid_keep_ext_dot(ImageID):
++    # Replace all dots except the one before the file extension
++    stem, sep, ext = ImageID.rpartition('.')
++    return stem.replace('.', '_') + sep + ext if sep else ImageID
++
++
+ def any_in(haystack, *needles):
+     for n in needles:
+         if n in haystack:
+@@ -1412,7 +1418,7 @@
+         ' Based on the existing Kobo driver by %s.') % KOBO.author
+     # icon        = 'devices/kobotouch.jpg'
+ 
+-    supported_dbversion             = 201
++    supported_dbversion             = 220
+     min_supported_dbversion         = 53
+     min_dbversion_series            = 65
+     min_dbversion_externalid        = 65
+@@ -1423,11 +1429,13 @@
+     min_dbversion_seriesid          = 136
+     min_dbversion_bookstats         = 168
+     min_dbversion_real_bools        = 188  # newer (tolino) 5.x fw uses 0 and 1 as boolean values
++    min_dbversion_tolino_imageid_keep_ext = 191  # tolino fw keeps the dot before the file extension in ImageID
++    max_dbversion_tolino_imageid_keep_ext = 207  # newer tolino fw keeps all dots in ImageID
+ 
+     # Starting with firmware version 3.19.x, the last number appears to be is a
+     # build number. A number will be recorded here but it can be safely ignored
+     # when testing the firmware version.
+-    max_supported_fwversion         = (5, 12, 232736)
++    max_supported_fwversion         = (5, 18, 264769)
+     # The following document firmware versions where new function or devices were added.
+     # Not all are used, but this feels a good place to record it.
+     min_fwversion_shelves           = (2, 0, 0)
+@@ -2519,22 +2527,26 @@
+     def delete_images(self, ImageID, book_path):
+         debug_print('KoboTouch:delete_images - ImageID=', ImageID)
+         if ImageID is not None:
+-            path = self.images_path(book_path, ImageID)
+-            debug_print(f'KoboTouch:delete_images - path={path}')
++            for image_id in (ImageID,) + self.legacy_imageids(ImageID):
++                self._delete_images(image_id, book_path)
+ 
+-            for ending in self.cover_file_endings().keys():
+-                fpath = path + ending
+-                fpath = self.normalize_path(fpath)
+-                debug_print(f'KoboTouch:delete_images - fpath={fpath}')
+-
+-                if os.path.exists(fpath):
+-                    debug_print('KoboTouch:delete_images - Image File Exists')
+-                    os.unlink(fpath)
++    def _delete_images(self, ImageID, book_path):
++        path = self.images_path(book_path, ImageID)
++        debug_print(f'KoboTouch:delete_images - path={path}')
++
++        for ending in self.cover_file_endings().keys():
++            fpath = path + ending
++            fpath = self.normalize_path(fpath)
++            debug_print(f'KoboTouch:delete_images - fpath={fpath}')
++
++            if os.path.exists(fpath):
++                debug_print('KoboTouch:delete_images - Image File Exists')
++                os.unlink(fpath)
+ 
+-            try:
+-                os.removedirs(os.path.dirname(path))
+-            except Exception:
+-                pass
++        try:
++            os.removedirs(os.path.dirname(path))
++        except Exception:
++            pass
+ 
+     def contentid_from_path(self, path, ContentType):
+         show_debug = self.is_debugging_title(path) and True
+@@ -2825,14 +2837,22 @@
+         ImageID = ContentID.replace('/', '_')
+         ImageID = ImageID.replace(' ', '_')
+         ImageID = ImageID.replace(':', '_')
+-        if self.isTolinoDevice() and self.dbversion >= 191:
+-            ImageID_split = ImageID.rsplit('.', 1)
+-            ImageID_split[0] = ImageID_split[0].replace('.', '_')
+-            ImageID = '.'.join(ImageID_split)
++        if self.isTolinoDevice() and self.dbversion > self.max_dbversion_tolino_imageid_keep_ext:
++            pass  # all dots are kept
++        elif self.isTolinoDevice() and self.dbversion >= self.min_dbversion_tolino_imageid_keep_ext:
++            ImageID = imageid_keep_ext_dot(ImageID)
+         else:
+             ImageID = ImageID.replace('.', '_')
+         return ImageID
+ 
++    def legacy_imageids(self, ImageID):
++        # ImageIDs that older tolino firmware would have used for the same
++        # book, so that covers created before a firmware update can be removed
++        if not self.isTolinoDevice() or self.dbversion < self.min_dbversion_tolino_imageid_keep_ext:
++            return ()
++        candidates = (imageid_keep_ext_dot(ImageID), ImageID.replace('.', '_'))
++        return tuple(x for x in dict.fromkeys(candidates) if x != ImageID)
++
+     def images_path(self, path, imageId=None):
+         if self._card_a_prefix and os.path.abspath(path).startswith(os.path.abspath(self._card_a_prefix)) and self.supports_covers_on_sdcard():
+             path_prefix = 'koboExtStorage/images-cache/' if self.supports_images_tree() else 'koboExtStorage/images/'
